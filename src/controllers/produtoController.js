@@ -3,12 +3,12 @@ const produtoModel = require('../models/produtoModel');
 const produtoController = {
     criarProduto: async (req, res) =>{   
         try { 
-            const { codigo, nome, quantidade, preco} = req.body;
+            const { codigo, nome, quantidade, preco, categoriaId } = req.body;
             // Validação simples dos campos obrigatórios
-            if(!codigo || !nome || !quantidade || !preco){
+            if(!codigo || !nome || !quantidade || !preco || !categoriaId){
                 return res.status(400).json({
                     sucesso:false,
-                    mensagem: "Todos os campos (codigo, nome, qtde, preco) são obrigatórios!"
+                    mensagem: "Todos os campos (codigo, nome, qtde, preco e categoria) são obrigatórios!"
                 })
             }
             //Transformar e calcular os dados
@@ -23,7 +23,8 @@ const produtoController = {
                 nome: nomeMaiusculo,
                 quantidade: qtde,
                 preco: valorPreco,
-                total: valorTotal
+                total: valorTotal,
+                categoriaId: Number(categoriaId)
                 }
             });
 
@@ -33,13 +34,31 @@ const produtoController = {
                 mensagem: "Produto cadastrado com sucesso no MySQL!",
                 produto: novoProduto            
             })
-        }catch{
+        } catch (error) {
+            if(error.code ==='P2002'){
+                return res.status(409).json({
+                    sucesso: false, 
+                    mensagem: 'Já existe um produto com este código!'
+                });
+            }
+            if (error.code ==='P2003'){
+                return res.status(400).json({
+                    sucesso: false,
+                    mensagem: 'A categoriaId informada não existe!'
+                });
+            }
+            return res.status(500).json({sucesso: false, erro: error.message})
 
         }
     },
     listarProdutos: async (req, res) =>{
         try {
-            const produtos = await produtoModel.findMany();
+            const produtos = await produtoModel.findMany({
+                include: {
+                    categoria: true // Traz o objeto completo da categoria (id e descrição)
+                },
+                orderBy: {nome: 'asc'}
+            });
             return res.json({
                 sucesso: true,
                 total: produtos.length,
@@ -49,6 +68,56 @@ const produtoController = {
             return res.status(500).json({sucesso: false, erro: error.message})
         }
 
+    },
+    // /produtos/codigo/1 -> Busca exata por campo único
+    listarPorCodigo: async (req, res) =>{
+        try {
+            const { codigo } = req.params;
+            const produto = await produtoModel.findUnique({
+                where: { codigo: Number(codigo) },
+                include: { categoria: true}   
+            })
+            if (!produto){
+                return res.status(404).json({
+                    sucesso:false,
+                    mensagem:'Produto não encontrado!'
+                })
+            }
+        } catch (error) {
+            return res.status(500).json({ sucesso: false, erro:error.message })
+        }
+    },
+    // /produtos/buscar?nome=<nomedoproduto> -> Busca parcial por texto (Like %nome%)
+    listarPorNome: async (req, res) =>{
+        try {
+            const { nome } = req.query;
+            const produtos = await produtoModel.findMany({
+                where: {
+                    nome: { contains: String(nome || '').toUpperCase() }
+                },
+                include: { categoria: true}
+            })
+            return res.json({
+                sucesso: true, 
+                total: produtos.length, 
+                produtos
+            });
+        } catch (error) {
+            return res.status(500).json({ sucesso: false, erro: error.message });
+        }
+    },
+    // /produtos/categoria/:categoriaId -> Filtra todos os produtos de uma categoria
+    listarPorCategoria: async (req, res) =>{
+        try {
+            const { categoriaId } = req.params;
+            const produtos = await produtoModel.findMany({
+                where: { categoriaId: Number(categoriaId) },
+                include: { categoria: true }
+            })
+            return res.json({ sucesso: true, total: produtos.length, produtos })
+        } catch (error) {
+            return res.status(500).json({ sucesso: false, erro: error.message })
+        }
     },
     atualizar: async (req, res) => {
         try {
